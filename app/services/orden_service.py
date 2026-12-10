@@ -912,7 +912,8 @@ class OrdenService:
                 }
                 base_line_total = Decimal(str(detalle.precio_unitario)) * detalle.cantidad
 
-                if tipo == "porcentaje":
+                tipo_normalizado = str(tipo or "").lower().strip()
+                if tipo_normalizado == "porcentaje":
                     pct = Decimal(str(valor))
                     detalle.descuento_porcentaje = pct
                     desc_monto = (base_line_total * pct / Decimal("100")).quantize(Decimal("0.01"))
@@ -1003,7 +1004,8 @@ class OrdenService:
                     for d in orden.detalles
                 )
 
-                if tipo == "porcentaje":
+                tipo_normalizado = str(tipo or "").lower().strip()
+                if tipo_normalizado == "porcentaje":
                     pct = Decimal(str(valor))
                     desc_total = (current_subtotal * pct / Decimal("100")).quantize(Decimal("0.01"))
                 else:

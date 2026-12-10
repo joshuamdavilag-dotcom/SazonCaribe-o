@@ -4795,7 +4795,9 @@ function openParaLlevarModal() {
 }
 
 function closeOrderModal() {
-  document.getElementById('modal-order').classList.remove('show');
+  const modal = document.getElementById('modal-order');
+  modal?.classList.remove('show');
+  modal?.classList.remove('cart-open');
   const dishSheet = document.getElementById('order-dish-sheet');
   if (dishSheet) dishSheet.style.display = 'none';
   dishSheetItemId = null;
@@ -5211,14 +5213,20 @@ function clearItemDiscount() {
 window.clearItemDiscount = clearItemDiscount;
 
 /* ===== Descuento global (toda la orden) + promos del catálogo ===== */
-let cartDiscountTipo = 'PORCENTAJE';
+let cartDiscountTipo = 'porcentaje';
+
+function normalizarTipoDescuento(tipo) {
+  const t = String(tipo || '').toLowerCase().trim();
+  return t === 'monto' ? 'monto' : 'porcentaje';
+}
 
 function setCartDiscountTipo(tipo) {
-  cartDiscountTipo = tipo;
+  cartDiscountTipo = normalizarTipoDescuento(tipo);
+  const tipoUi = cartDiscountTipo === 'porcentaje' ? 'PORCENTAJE' : 'MONTO';
   document.querySelectorAll('#oc-cart-disc-toggle .oc-disc-tab').forEach(t => {
-    t.classList.toggle('active', t.dataset.tipo === tipo);
+    t.classList.toggle('active', t.dataset.tipo === tipoUi);
   });
-  document.getElementById('oc-cart-disc-prefix').textContent = tipo === 'PORCENTAJE' ? '%' : 'C$';
+  document.getElementById('oc-cart-disc-prefix').textContent = cartDiscountTipo === 'porcentaje' ? '%' : 'C$';
   renderCartDiscountQuick();
 }
 window.setCartDiscountTipo = setCartDiscountTipo;
@@ -5226,9 +5234,9 @@ window.setCartDiscountTipo = setCartDiscountTipo;
 function renderCartDiscountQuick() {
   const cont = document.getElementById('oc-cart-disc-quick');
   if (!cont) return;
-  const vals = cartDiscountTipo === 'PORCENTAJE' ? [5, 10, 15, 20, 25, 50] : [10, 20, 50, 100];
+  const vals = cartDiscountTipo === 'porcentaje' ? [5, 10, 15, 20, 25, 50] : [10, 20, 50, 100];
   cont.innerHTML = vals.map(v =>
-    `<button type="button" class="oc-disc-chip" onclick="setCartDiscountValue(${v})">${cartDiscountTipo === 'PORCENTAJE' ? v + '%' : 'C$' + v}</button>`
+    `<button type="button" class="oc-disc-chip" onclick="setCartDiscountValue(${v})">${cartDiscountTipo === 'porcentaje' ? v + '%' : 'C$' + v}</button>`
   ).join('');
 }
 
@@ -5238,25 +5246,44 @@ function setCartDiscountValue(v) {
 }
 window.setCartDiscountValue = setCartDiscountValue;
 
-function applyCartDiscount() {
+function applyCartDiscount(options = {}) {
+  const { silent = false } = options;
   const valor = parseFloat(document.getElementById('oc-cart-disc-value').value);
   const motivo = (document.getElementById('oc-cart-disc-motivo').value || '').trim() || null;
-  if (!valor || valor <= 0) return showToast('Ingresa un valor de descuento válido', 'warning');
+  if (!valor || valor <= 0) {
+    if (silent) return false;
+    return showToast('Ingresa un valor de descuento válido', 'warning');
+  }
 
-  const subtotal = state.currentOrder.items.reduce((s, i) => s + i.precio_unitario * i.cantidad, 0);
+  const items = state.currentOrder.items || [];
+  const subtotal = items.reduce((s, i) => s + i.precio_unitario * i.cantidad, 0);
+  const descItem = items.reduce((s, i) => s + (i._descuentoMonto || 0), 0);
+  const baseDisponible = Math.max(subtotal - descItem, 0);
   let monto;
-  if (cartDiscountTipo === 'PORCENTAJE') {
-    if (valor > 100) return showToast('El porcentaje no puede ser mayor a 100', 'warning');
+  if (cartDiscountTipo === 'porcentaje') {
+    if (valor > 100) {
+      if (silent) return false;
+      return showToast('El porcentaje no puede ser mayor a 100', 'warning');
+    }
     monto = subtotal * (valor / 100);
   } else {
     monto = valor;
   }
-  if (monto > subtotal) return showToast(`El descuento no puede exceder el subtotal (C$${subtotal.toFixed(2)})`, 'warning');
+  if (monto > baseDisponible + 0.0001) {
+    if (silent) return false;
+    return showToast(`El descuento global no puede exceder el disponible (C$${baseDisponible.toFixed(2)})`, 'warning');
+  }
 
-  state.currentOrder._descuentoGlobal = { tipo: cartDiscountTipo, valor, motivo, monto: Math.round(monto * 100) / 100 };
+  state.currentOrder._descuentoGlobal = {
+    tipo: cartDiscountTipo,
+    valor,
+    motivo,
+    monto: Math.round(Math.min(monto, baseDisponible) * 100) / 100,
+  };
   document.getElementById('oc-cart-disc-clear').style.display = '';
   updateOrderModalTotals();
-  showToast('Descuento global aplicado', 'success');
+  if (!silent) showToast('Descuento global aplicado', 'success');
+  return true;
 }
 window.applyCartDiscount = applyCartDiscount;
 
@@ -5297,12 +5324,18 @@ window.loadOrderCartPromos = loadOrderCartPromos;
 function applyPromoDescuento(id) {
   const promo = (state.discountPromos || []).find(p => p.id === id);
   if (!promo) return;
-  setCartDiscountTipo(promo.tipo === 'PORCENTAJE' ? 'PORCENTAJE' : 'MONTO');
+  setCartDiscountTipo(normalizarTipoDescuento(promo.tipo));
   document.getElementById('oc-cart-disc-value').value = parseFloat(promo.valor);
-  // abrir el panel de descuento
+  const motivoInput = document.getElementById('oc-cart-disc-motivo');
+  if (motivoInput && !motivoInput.value.trim()) motivoInput.value = promo.nombre || '';
   const panel = document.getElementById('order-cart-discount-panel');
   if (panel) panel.open = true;
-  showToast(`Descuento "${promo.nombre}" listo para aplicar`, 'info');
+  const aplicado = applyCartDiscount({ silent: true });
+  if (aplicado) {
+    showToast(`Descuento "${promo.nombre}" aplicado`, 'success');
+  } else {
+    showToast(`No se pudo aplicar "${promo.nombre}". Revisa el total disponible.`, 'warning');
+  }
 }
 window.applyPromoDescuento = applyPromoDescuento;
 
@@ -5359,6 +5392,7 @@ function openOrderCartSheet() {
   if (dishSheet) dishSheet.style.display = 'none';
   if (sheet) sheet.style.display = 'flex';
   if (bar) bar.style.display = 'none';
+  document.getElementById('modal-order')?.classList.add('cart-open');
   // Cargar promos del catálogo y refrescar el total/descuento global
   loadOrderCartPromos();
   const dg = state.currentOrder._descuentoGlobal;
@@ -5370,6 +5404,7 @@ function openOrderCartSheet() {
 function closeOrderCartSheet() {
   const sheet = document.getElementById('order-modal-cart-sheet');
   if (sheet) sheet.style.display = 'none';
+  document.getElementById('modal-order')?.classList.remove('cart-open');
   updateOrderModalCartUI();
 }
 
@@ -5420,11 +5455,20 @@ async function submitOrder() {
       });
 
       const dg = state.currentOrder._descuentoGlobal;
+      let descuentoGlobalError = null;
       if (dg && dg.valor > 0) {
-        await api(`/ordenes/${state.currentOrder._ordenId}/descuento-global`, {
-          method: 'POST',
-          body: JSON.stringify({ tipo: dg.tipo, valor: dg.valor, motivo: dg.motivo || null }),
-        });
+        try {
+          await api(`/ordenes/${state.currentOrder._ordenId}/descuento-global`, {
+            method: 'POST',
+            body: JSON.stringify({
+              tipo: normalizarTipoDescuento(dg.tipo),
+              valor: dg.valor,
+              motivo: dg.motivo || null,
+            }),
+          });
+        } catch (err) {
+          descuentoGlobalError = err;
+        }
       } else if (dg && dg.valor === 0 && ordenEditada?.detalles?.length) {
         for (const d of ordenEditada.detalles) {
           if (d.descuento_monto) {
@@ -5437,7 +5481,11 @@ async function submitOrder() {
 
       const mesaIdEdit = state.currentOrder.mesaId;
       closeOrderModal();
-      showToast('Comanda actualizada', 'success');
+      if (descuentoGlobalError) {
+        showToast('Comanda actualizada, pero no se pudo aplicar el descuento global. Revisa el descuento e inténtalo de nuevo.', 'warning');
+      } else {
+        showToast('Comanda actualizada', 'success');
+      }
       if (mesaIdEdit) {
         actualizarOcupacion();
         enriquecerMesasOcupadas();
@@ -5457,6 +5505,7 @@ async function submitOrder() {
             const obj = { producto_id: i.producto_id, cantidad: i.cantidad, notas: i.notas };
             if (i._precioAjustado) obj.precio_unitario = i.precio_unitario;
             if (i._descuentoMonto) obj.descuento_monto = i._descuentoMonto;
+            if (i._descuentoMotivo) obj.motivo_descuento = i._descuentoMotivo;
             return obj;
           }),
         }),
@@ -5464,24 +5513,37 @@ async function submitOrder() {
 
       // Descuento global a toda la orden (si se definió en "Tu comanda")
       const dg = state.currentOrder._descuentoGlobal;
+      let descuentoGlobalError = null;
       if (dg && orden && orden.id && dg.valor > 0) {
         try {
           await api(`/ordenes/${orden.id}/descuento-global`, {
             method: 'POST',
-            body: JSON.stringify({ tipo: dg.tipo, valor: dg.valor, motivo: dg.motivo || null }),
+            body: JSON.stringify({
+              tipo: normalizarTipoDescuento(dg.tipo),
+              valor: dg.valor,
+              motivo: dg.motivo || null,
+            }),
           });
-        } catch { /* api() ya muestra el error */ }
+        } catch (err) {
+          descuentoGlobalError = err;
+        }
       }
 
       if (!mesaId && orden && orden.id) {
         const cobrarNow = document.getElementById('order-modal-cobrar-now')?.checked;
         if (cobrarNow) {
           ordenParaCobrar = orden;
+        } else if (descuentoGlobalError) {
+          showToast('Comanda para llevar guardada, pero no se pudo aplicar el descuento global.', 'warning');
         } else {
           showToast('¡Comanda para llevar guardada!', 'success');
         }
       } else {
-        showToast('¡Comanda enviada a cocina con éxito!', 'success');
+        if (descuentoGlobalError) {
+          showToast('Comanda enviada a cocina, pero no se pudo aplicar el descuento global. Revisa la orden.', 'warning');
+        } else {
+          showToast('¡Comanda enviada a cocina con éxito!', 'success');
+        }
       }
     }
 

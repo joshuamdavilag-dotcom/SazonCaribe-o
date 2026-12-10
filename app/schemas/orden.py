@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional, List
 
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, model_validator, field_validator
 
 from app.core.clasificacion import es_categoria_bebida
 from app.models.orden import EstadoOrden, MetodoPago
@@ -380,7 +380,7 @@ class AplicarDescuentoItemRequest(BaseModel):
     )
     tipo: str = Field(
         ...,
-        pattern="^(porcentaje|monto)$",
+        pattern="^(?i)(porcentaje|monto)$",
         description="Tipo de descuento: 'porcentaje' o 'monto'",
         examples=["porcentaje"],
     )
@@ -395,12 +395,17 @@ class AplicarDescuentoItemRequest(BaseModel):
         description="Motivo del descuento (ej: Cliente frecuente, Promoción)",
     )
 
+    @field_validator("tipo")
+    @classmethod
+    def _normalizar_tipo(cls, v: str) -> str:
+        return str(v).lower().strip()
+
 
 class AplicarDescuentoGlobalRequest(BaseModel):
     """Esquema para aplicar descuento global a toda la orden."""
     tipo: str = Field(
         ...,
-        pattern="^(porcentaje|monto)$",
+        pattern="^(?i)(porcentaje|monto)$",
         description="Tipo de descuento: 'porcentaje' o 'monto'",
         examples=["porcentaje"],
     )
@@ -414,3 +419,8 @@ class AplicarDescuentoGlobalRequest(BaseModel):
         max_length=255,
         description="Motivo del descuento global",
     )
+
+    @field_validator("tipo")
+    @classmethod
+    def _normalizar_tipo(cls, v: str) -> str:
+        return str(v).lower().strip()

@@ -1839,59 +1839,61 @@
           <button type="button" id="close-cart-sheet" class="modal-close" aria-label="Cerrar carrito">✕</button>
         </div>
 
-        <!-- Descuentos rápidos (catálogo de Administración) -->
-        <div id="order-cart-promos" class="order-cart-promos" style="display:none;"></div>
+        <div class="order-cart-scroll">
+          <!-- Descuentos rápidos (catálogo de Administración) -->
+          <div id="order-cart-promos" class="order-cart-promos" style="display:none;"></div>
 
-        <div id="order-modal-cart" class="order-cart-body"></div>
-        <div class="order-cart-foot">
-          <div class="order-cart-line">
-            <span class="caption">Ítems</span>
-            <span class="caption" id="order-modal-count">0</span>
-          </div>
-          <div class="order-cart-line">
-            <span class="caption">Subtotal</span>
-            <span class="price" id="order-modal-subtotal">C$0.00</span>
-          </div>
-          <div class="order-cart-line" id="order-modal-descuento-row" style="display:none;">
-            <span class="caption">Descuento</span>
-            <span class="price" id="order-modal-descuento" style="color:var(--rojo-cangrejo);">-C$0.00</span>
-          </div>
-          <div class="order-cart-line order-cart-total">
-            <span>Total</span>
-            <span class="price-lg" id="order-modal-total">C$0.00</span>
-          </div>
-
-          <!-- Aplicar descuento a toda la orden -->
-          <details id="order-cart-discount-panel" class="oc-disc">
-            <summary class="oc-disc-sum">
-              <span class="material-symbols-outlined">sell</span>
-              Aplicar descuento a toda la orden
-            </summary>
-            <div class="oc-disc-body">
-              <div class="oc-disc-toggle" id="oc-cart-disc-toggle">
-                <button type="button" class="oc-disc-tab active" data-tipo="PORCENTAJE">% Porcentaje</button>
-                <button type="button" class="oc-disc-tab" data-tipo="MONTO">C$ Monto fijo</button>
-              </div>
-              <div class="oc-disc-inputrow">
-                <span class="oc-disc-prefix" id="oc-cart-disc-prefix">%</span>
-                <input type="number" id="oc-cart-disc-value" class="oc-disc-input" step="0.01" min="0.01" placeholder="10" inputmode="decimal">
-              </div>
-              <div class="oc-disc-quick" id="oc-cart-disc-quick"></div>
-              <input type="text" id="oc-cart-disc-motivo" class="oc-disc-motivo" placeholder="Motivo (opcional)" maxlength="255">
-              <div class="oc-disc-actions">
-                <button type="button" class="btn btn-secondary" id="oc-cart-disc-clear" style="display:none;">Quitar</button>
-                <button type="button" class="btn btn-turquoise" id="oc-cart-disc-apply">Aplicar</button>
-              </div>
+          <div id="order-modal-cart" class="order-cart-body"></div>
+          <div class="order-cart-foot">
+            <div class="order-cart-line">
+              <span class="caption">Ítems</span>
+              <span class="caption" id="order-modal-count">0</span>
             </div>
-          </details>
+            <div class="order-cart-line">
+              <span class="caption">Subtotal</span>
+              <span class="price" id="order-modal-subtotal">C$0.00</span>
+            </div>
+            <div class="order-cart-line" id="order-modal-descuento-row" style="display:none;">
+              <span class="caption">Descuento</span>
+              <span class="price" id="order-modal-descuento" style="color:var(--rojo-cangrejo);">-C$0.00</span>
+            </div>
+            <div class="order-cart-line order-cart-total">
+              <span>Total</span>
+              <span class="price-lg" id="order-modal-total">C$0.00</span>
+            </div>
 
-          <label id="order-modal-cobrar-row" class="order-cart-cobrar" style="display:none;">
-            <input type="checkbox" id="order-modal-cobrar-now" checked>
-            <span>✅ Cobrar ahora (elegir método de pago)</span>
-          </label>
-          <div class="order-cart-actions">
-            <button class="btn btn-secondary" id="cancel-order-modal">Cancelar</button>
-            <button class="btn btn-primary" id="confirm-order-modal">📤 Confirmar comanda</button>
+            <!-- Aplicar descuento a toda la orden -->
+            <details id="order-cart-discount-panel" class="oc-disc">
+              <summary class="oc-disc-sum">
+                <span class="material-symbols-outlined">sell</span>
+                Aplicar descuento a toda la orden
+              </summary>
+              <div class="oc-disc-body">
+                <div class="oc-disc-toggle" id="oc-cart-disc-toggle">
+                  <button type="button" class="oc-disc-tab active" data-tipo="PORCENTAJE">% Porcentaje</button>
+                  <button type="button" class="oc-disc-tab" data-tipo="MONTO">C$ Monto fijo</button>
+                </div>
+                <div class="oc-disc-inputrow">
+                  <span class="oc-disc-prefix" id="oc-cart-disc-prefix">%</span>
+                  <input type="number" id="oc-cart-disc-value" class="oc-disc-input" step="0.01" min="0.01" placeholder="10" inputmode="decimal">
+                </div>
+                <div class="oc-disc-quick" id="oc-cart-disc-quick"></div>
+                <input type="text" id="oc-cart-disc-motivo" class="oc-disc-motivo" placeholder="Motivo (opcional)" maxlength="255">
+                <div class="oc-disc-actions">
+                  <button type="button" class="btn btn-secondary" id="oc-cart-disc-clear" style="display:none;">Quitar</button>
+                  <button type="button" class="btn btn-turquoise" id="oc-cart-disc-apply">Aplicar</button>
+                </div>
+              </div>
+            </details>
+
+            <label id="order-modal-cobrar-row" class="order-cart-cobrar" style="display:none;">
+              <input type="checkbox" id="order-modal-cobrar-now" checked>
+              <span>✅ Cobrar ahora (elegir método de pago)</span>
+            </label>
+            <div class="order-cart-actions">
+              <button class="btn btn-secondary" id="cancel-order-modal">Cancelar</button>
+              <button class="btn btn-primary" id="confirm-order-modal">📤 Confirmar comanda</button>
+            </div>
           </div>
         </div>
       </div>
