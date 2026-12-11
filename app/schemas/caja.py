@@ -7,6 +7,9 @@ from typing import Optional, List
 
 from pydantic import BaseModel, Field, ConfigDict
 
+from app.schemas.gasto import GastoResponse
+from app.schemas.orden import OrdenResponse
+
 
 class CierreCajaResponse(BaseModel):
     """Esquema de respuesta para un cierre de caja."""
@@ -95,3 +98,48 @@ class CierreAutomaticoUpdate(BaseModel):
     """Cuerpo para activar o desactivar el cierre automático de caja."""
 
     activo: bool = Field(..., description="True para habilitar, False para deshabilitar")
+
+
+class CierreMensualItem(BaseModel):
+    """Cierre de caja individual dentro del historial mensual."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    fecha_cierre: datetime
+    total_ventas: float
+    total_ordenes: int
+    cerrado_por: Optional[int] = None
+
+
+class TotalesMesResponse(BaseModel):
+    """Totales agregados del mes seleccionado."""
+
+    total_ventas: float = Field(
+        ..., description="Suma de las órdenes PAGADA del mes"
+    )
+    total_ordenes: int = Field(
+        ..., description="Cantidad de órdenes PAGADA del mes"
+    )
+    total_gastos: float = Field(
+        ..., description="Suma de gastos no eliminados del mes"
+    )
+    balance_neto: float = Field(
+        ..., description="Ventas del mes menos gastos del mes"
+    )
+    total_cierres: int = Field(
+        ..., description="Cantidad de cierres de caja en el mes"
+    )
+
+
+class CierresMensualResponse(BaseModel):
+    """Historial mensual de cierres, órdenes y gastos para administración."""
+
+    mes: int
+    anio: int
+    desde: str
+    hasta: str
+    cierres: List[CierreMensualItem] = Field(default_factory=list)
+    ordenes: List[OrdenResponse] = Field(default_factory=list)
+    gastos: List[GastoResponse] = Field(default_factory=list)
+    totales: TotalesMesResponse

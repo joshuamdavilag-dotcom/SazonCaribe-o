@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Optional, List
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.clasificacion import es_categoria_bebida
@@ -20,7 +20,8 @@ from app.models.orden import Orden, DetalleOrden, EstadoOrden, MetodoPago
 from app.models.inventario import MovimientoInventario
 from app.models.personal import Usuario
 from app.models.salon import EstadoMesa, Mesa
-from app.models.pago_comanda import PagoComanda
+from app.models.pago import PagoOnline
+from app.models.pago_comanda import PagoComanda, PagoComandaItem, DivisionPagoComanda
 from app.repositories.orden_repository import OrdenRepository
 from app.repositories.salon_repository import SalonRepository
 from app.repositories.menu_repository import MenuRepository
@@ -624,6 +625,161 @@ class OrdenService:
             self.db.rollback()
             raise
 
+    def _recalcular_cierre(self, cierre, actor: Usuario, motivo: str) -> None:
+        """Recalcula los totales de un cierre de caja tras borrar una orden."""
+        total, cantidad = self.db.execute(
+            select(
+                func.coalesce(func.sum(Orden.total), 0),
+                func.count(Orden.id),
+            ).where(
+                Orden.cierre_caja_id == cierre.id,
+                Orden.estado == EstadoOrden.PAGADA,
+                Orden.anulada.is_(False),
+            )
+        ).one()
+
+        antes = {
+            "total_ventas": str(cierre.total_ventas),
+            "total_ordenes": cierre.total_ordenes,
+        }
+        cierre.total_ventas = Decimal(str(total)).quantize(Decimal("0.01"))
+        cierre.total_ordenes = int(cantidad)
+
+        AuditoriaService.registrar(
+            self.db,
+            actor,
+            "CIERRE_CAJA_RECALCULADO",
+            "cierre_caja",
+            cierre.id,
+            f"Cierre #{cierre.id} recalculado tras eliminar una orden — motivo: {motivo}",
+            antes=antes,
+            despues={
+                "total_ventas": str(cierre.total_ventas),
+                "total_ordenes": cierre.total_ordenes,
+            },
+        )
+
+    def eliminar_orden(
+        self,
+        orden_id: int,
+        motivo: str,
+        actor: Usuario,
+    ) -> dict:
+        """Borra definitivamente una orden y sus registros dependientes.
+
+        Devuelve el inventario de las líneas (excepto ventas retroactivas y
+        órdenes ya canceladas), elimina pagos/divisiones/pagos en línea y, si la
+        orden pertenecía a un cierre de caja, recalcula los totales del cierre.
+
+        Raises:
+            HTTPException 404: si la orden no existe.
+            HTTPException 400: si el motivo está vacío.
+        """
+        motivo = (motivo or "").strip()
+        if not motivo:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El motivo de la eliminación es obligatorio.",
+            )
+
+        orden = self.orden_repo.obtener_por_id(orden_id)
+        if not orden:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No se encontró la orden con ID {orden_id}",
+            )
+
+        cierre = orden.cierre_caja
+        mesa_id = orden.mesa_id
+        devolver_stock = (
+            not orden.es_retroactiva
+            and orden.estado != EstadoOrden.CANCELADA
+        )
+
+        antes = {
+            "id": orden.id,
+            "estado": orden.estado.value,
+            "total": str(orden.total),
+            "subtotal": str(orden.subtotal),
+            "descuento_total": str(orden.descuento_total),
+            "mesa_id": orden.mesa_id,
+            "mesero_id": orden.mesero_id,
+            "anulada": orden.anulada,
+            "es_retroactiva": orden.es_retroactiva,
+            "cierre_caja_id": orden.cierre_caja_id,
+            "detalles": [
+                {
+                    "detalle_id": d.id,
+                    "producto_id": d.producto_id,
+                    "cantidad": d.cantidad,
+                    "precio_unitario": str(d.precio_unitario),
+                    "descuento_monto": str(d.descuento_monto or Decimal("0.00")),
+                }
+                for d in orden.detalles
+            ],
+        }
+
+        try:
+            with self.db.begin_nested():
+                if devolver_stock:
+                    for detalle in orden.detalles:
+                        self._revertir_detalle(
+                            detalle,
+                            f"Eliminación Orden #{orden.id}",
+                        )
+
+                self.db.execute(
+                    delete(PagoComandaItem).where(PagoComandaItem.orden_id == orden.id)
+                )
+                self.db.execute(
+                    delete(PagoComanda).where(PagoComanda.orden_id == orden.id)
+                )
+                self.db.execute(
+                    delete(DivisionPagoComanda).where(
+                        DivisionPagoComanda.orden_id == orden.id
+                    )
+                )
+                self.db.execute(
+                    delete(PagoOnline).where(PagoOnline.orden_id == orden.id)
+                )
+                self.db.delete(orden)
+                self.db.flush()
+
+                if cierre is not None:
+                    self._recalcular_cierre(cierre, actor, motivo)
+
+                if mesa_id is not None:
+                    SalonService(self.db).liberar_mesa_si_sin_comandas(mesa_id)
+
+                AuditoriaService.registrar(
+                    self.db,
+                    actor,
+                    "ORDEN_ELIMINADA",
+                    "orden",
+                    orden_id,
+                    f"Orden #{orden_id} eliminada definitivamente — motivo: {motivo}",
+                    antes=antes,
+                    despues={
+                        "id": orden_id,
+                        "motivo": motivo,
+                        "stock_devuelto": devolver_stock,
+                        "cierre_recalculado": cierre.id if cierre is not None else None,
+                    },
+                )
+
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+
+        return {
+            "id": orden_id,
+            "eliminada": True,
+            "motivo": motivo,
+            "stock_devuelto": devolver_stock,
+            "cierre_recalculado": cierre.id if cierre is not None else None,
+        }
+
     def devolver_item(
         self,
         orden_id: int,
@@ -957,6 +1113,58 @@ class OrdenService:
             self.db.rollback()
             raise
 
+    def _aplicar_descuento_global_en_memoria(
+        self,
+        orden: Orden,
+        tipo: str,
+        valor: float,
+        motivo: Optional[str] = None,
+    ) -> Decimal:
+        """Reparte un descuento global entre las líneas y recalcula totales.
+
+        No hace commit. Devuelve el monto total descontado.
+        """
+        current_subtotal = sum(
+            Decimal(str(d.precio_unitario)) * d.cantidad
+            for d in orden.detalles
+        )
+
+        tipo_normalizado = str(tipo or "").lower().strip()
+        if tipo_normalizado == "porcentaje":
+            pct = Decimal(str(valor))
+            desc_total = (current_subtotal * pct / Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            desc_total = Decimal(str(valor)).quantize(Decimal("0.01"))
+
+        if desc_total > current_subtotal:
+            desc_total = current_subtotal
+
+        pct_item = Decimal("0.00")
+        if current_subtotal > 0:
+            pct_item = (desc_total / current_subtotal * Decimal("100")).quantize(Decimal("0.01"))
+
+        remaining = desc_total
+        for d in orden.detalles:
+            base_line = Decimal(str(d.precio_unitario)) * d.cantidad
+            if remaining > 0 and current_subtotal > 0:
+                item_desc = (base_line * pct_item / Decimal("100")).quantize(Decimal("0.01"))
+                if item_desc > remaining:
+                    item_desc = remaining
+                d.descuento_monto = (d.descuento_monto or Decimal("0.00")) + item_desc
+                d.descuento_porcentaje = pct_item
+                if motivo:
+                    d.motivo_descuento = (
+                        f"{d.motivo_descuento}; " if d.motivo_descuento else ""
+                    ) + f"Global: {motivo}"
+                remaining -= item_desc
+            else:
+                if not d.descuento_monto or d.descuento_monto == 0:
+                    d.descuento_monto = Decimal("0.00")
+                    d.descuento_porcentaje = Decimal("0.00")
+
+        self._recalcular_totales(orden)
+        return desc_total
+
     def aplicar_descuento_global(
         self,
         orden_id: int,
@@ -999,42 +1207,10 @@ class OrdenService:
                         for detalle in orden.detalles
                     ],
                 }
-                current_subtotal = sum(
-                    Decimal(str(d.precio_unitario)) * d.cantidad
-                    for d in orden.detalles
+                desc_total = self._aplicar_descuento_global_en_memoria(
+                    orden, tipo, valor, motivo
                 )
 
-                tipo_normalizado = str(tipo or "").lower().strip()
-                if tipo_normalizado == "porcentaje":
-                    pct = Decimal(str(valor))
-                    desc_total = (current_subtotal * pct / Decimal("100")).quantize(Decimal("0.01"))
-                else:
-                    desc_total = Decimal(str(valor)).quantize(Decimal("0.01"))
-
-                pct_item = Decimal("0.00")
-                if current_subtotal > 0:
-                    pct_item = (desc_total / current_subtotal * Decimal("100")).quantize(Decimal("0.01"))
-
-                remaining = desc_total
-                for d in orden.detalles:
-                    base_line = Decimal(str(d.precio_unitario)) * d.cantidad
-                    if remaining > 0 and current_subtotal > 0:
-                        item_desc = (base_line * pct_item / Decimal("100")).quantize(Decimal("0.01"))
-                        if item_desc > remaining:
-                            item_desc = remaining
-                        d.descuento_monto = (d.descuento_monto or Decimal("0.00")) + item_desc
-                        d.descuento_porcentaje = pct_item
-                        if motivo:
-                            d.motivo_descuento = (
-                                f"{d.motivo_descuento}; " if d.motivo_descuento else ""
-                            ) + f"Global: {motivo}"
-                        remaining -= item_desc
-                    else:
-                        if not d.descuento_monto or d.descuento_monto == 0:
-                            d.descuento_monto = Decimal("0.00")
-                            d.descuento_porcentaje = Decimal("0.00")
-
-                self._recalcular_totales(orden)
                 if actor is not None:
                     AuditoriaService.registrar(
                         self.db,
@@ -1472,10 +1648,19 @@ class OrdenService:
                     descuento_total=Decimal("0.00"),
                     nombre_cliente=venta_in.nombre_cliente,
                     estado=EstadoOrden.PAGADA,
+                    es_retroactiva=True,
                     detalles=detalles_creados,
                     fecha_creacion=ts,
                 )
                 self.orden_repo.crear_orden(orden_db)
+
+                if venta_in.descuento_tipo:
+                    self._aplicar_descuento_global_en_memoria(
+                        orden_db,
+                        venta_in.descuento_tipo,
+                        venta_in.descuento_valor,
+                        venta_in.descuento_motivo,
+                    )
 
             self.db.commit()
             self.db.refresh(orden_db)

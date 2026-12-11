@@ -112,6 +112,19 @@ class Settings(BaseSettings):
     # Impuestos — precios del menú son netos (IVA incluido, no se cobra extra)
     IVA_RATE: float = Field(default=0.0, description="Tasa de IVA — deshabilitada, precios netos")
 
+    # Limpieza inicial única de comandas, gastos y cierres (arrancar en cero)
+    RESET_COMANDAS_INICIAL: bool = Field(
+        default=False,
+        description=(
+            "Ejecuta una única limpieza de comandas, pagos, gastos y cierres de "
+            "caja en el arranque. Se marca como hecha en configuracion_sistema."
+        ),
+    )
+    RESET_COMANDAS_FECHA: str = Field(
+        default="2026-12-10",
+        description="Fecha local (YYYY-MM-DD) desde la que la limpieza inicial puede ejecutarse",
+    )
+
     # CORS
     CORS_ORIGINS: str = Field(
         default="http://127.0.0.1:5500,http://localhost:5500",

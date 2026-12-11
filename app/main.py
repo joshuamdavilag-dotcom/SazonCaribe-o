@@ -364,6 +364,7 @@ async def startup_event():
         _migrate_orden_descuentos()
         _migrate_orden_nombre_cliente()
         _migrate_orden_metodo_pago()
+        _migrate_orden_es_retroactiva()
         _migrate_descuentos_frecuentes()
         _migrate_gastos_cierre_caja_id()
         _migrate_adelantos_salario()
@@ -392,6 +393,7 @@ async def startup_event():
         _fix_joshi_password()
         _seed_harca27_admin()
         _auditar_hashes()
+        _ejecutar_reset_inicial_comandas()
         _fix_orphaned_mesas()
         if settings.AUTO_CERRAR_TURNOS:
             _sancar_turnos_huerfanos()
@@ -405,6 +407,16 @@ async def startup_event():
     asyncio.create_task(_estudio_mercado_watcher())
     asyncio.create_task(_cierre_caja_watcher())
     asyncio.create_task(_novedades_watcher())
+
+
+def _ejecutar_reset_inicial_comandas() -> None:
+    """Ejecuta la limpieza inicial única de comandas si está habilitada."""
+    try:
+        from app.db.reset_comandas_inicial import ejecutar_reset_inicial
+
+        ejecutar_reset_inicial()
+    except Exception as error:
+        logger.error("[RESET] No se pudo completar la limpieza inicial: %s", error, exc_info=True)
 
 
 def _is_sqlite() -> bool:
@@ -609,6 +621,15 @@ def _migrate_orden_metodo_pago():
             )
     except Exception as error:
         logger.warning("[MIGRACION] No se pudo normalizar metodo_pago: %s", error)
+
+
+def _migrate_orden_es_retroactiva():
+    """Agrega la marca de venta retroactiva a las órdenes."""
+    _add_column_if_not_exists(
+        "ordenes",
+        "es_retroactiva",
+        "ALTER TABLE ordenes ADD COLUMN es_retroactiva BOOLEAN NOT NULL DEFAULT 0",
+    )
 
 
 def _migrate_descuentos_frecuentes():

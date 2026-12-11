@@ -2,7 +2,7 @@
 Consultas de caja abierta, historial y totales.
 """
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import List, Optional
 
@@ -20,6 +20,16 @@ class CajaRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
+    @staticmethod
+    def _rango_datetime(
+        fecha_inicio: date,
+        fecha_fin: date,
+    ) -> tuple[datetime, datetime]:
+        """Convierte un rango inclusivo de fechas en ``[inicio, fin+1)`` datetime."""
+        inicio = datetime.combine(fecha_inicio, time.min)
+        fin = datetime.combine(fecha_fin + timedelta(days=1), time.min)
+        return inicio, fin
+
     def obtener_ordenes_pagadas_sin_archivar(self) -> List[Orden]:
         """Devuelve las órdenes PAGADA de la caja abierta actual, con sus detalles cargados."""
         statement = (
@@ -35,6 +45,27 @@ class CajaRepository:
         result = self.db.execute(statement)
         return list(result.unique().scalars().all())
 
+    def obtener_ordenes_pagadas_por_rango(
+        self,
+        fecha_inicio: date,
+        fecha_fin: date,
+    ) -> List[Orden]:
+        """Devuelve las órdenes PAGADA del rango, incluidas las ya archivadas."""
+        inicio, fin = self._rango_datetime(fecha_inicio, fecha_fin)
+        statement = (
+            select(Orden)
+            .options(joinedload(Orden.detalles))
+            .where(
+                Orden.estado == EstadoOrden.PAGADA,
+                Orden.anulada.is_(False),
+                Orden.fecha_creacion >= inicio,
+                Orden.fecha_creacion < fin,
+            )
+            .order_by(Orden.fecha_creacion.desc())
+        )
+        result = self.db.execute(statement)
+        return list(result.unique().scalars().all())
+
     def obtener_gastos_sin_archivar(self) -> List[Gasto]:
         """Devuelve los gastos que aún no han sido archivados en un cierre de caja."""
         statement = (
@@ -44,6 +75,43 @@ class CajaRepository:
                 Gasto.eliminado.is_(False),
             )
             .order_by(Gasto.fecha.desc())
+        )
+        result = self.db.execute(statement)
+        return list(result.scalars().all())
+
+    def obtener_gastos_por_rango(
+        self,
+        fecha_inicio: date,
+        fecha_fin: date,
+    ) -> List[Gasto]:
+        """Devuelve los gastos no eliminados del rango (archivados o no)."""
+        inicio, fin = self._rango_datetime(fecha_inicio, fecha_fin)
+        statement = (
+            select(Gasto)
+            .where(
+                Gasto.eliminado.is_(False),
+                Gasto.fecha >= inicio,
+                Gasto.fecha < fin,
+            )
+            .order_by(Gasto.fecha.desc())
+        )
+        result = self.db.execute(statement)
+        return list(result.scalars().all())
+
+    def listar_cierres_por_rango(
+        self,
+        fecha_inicio: date,
+        fecha_fin: date,
+    ) -> List[CierreCaja]:
+        """Devuelve los cierres de caja cuya fecha cae dentro del rango."""
+        inicio, fin = self._rango_datetime(fecha_inicio, fecha_fin)
+        statement = (
+            select(CierreCaja)
+            .where(
+                CierreCaja.fecha_cierre >= inicio,
+                CierreCaja.fecha_cierre < fin,
+            )
+            .order_by(CierreCaja.fecha_cierre.desc())
         )
         result = self.db.execute(statement)
         return list(result.scalars().all())

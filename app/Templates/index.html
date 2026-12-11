@@ -919,11 +919,66 @@
           <div id="historial-ordenes" class="table-container overflow-x-auto bg-white rounded-2xl shadow-sm border border-slate-200 w-full min-w-0">
             <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100">
               <h3 class="font-display text-base font-extrabold text-brand-navy leading-none">Historial de Órdenes</h3>
-              <span class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#E8F1F1] text-[12px] font-bold text-[#005226]">
+              <span id="historial-ordenes-badge" class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#E8F1F1] text-[12px] font-bold text-[#005226]">
                 <span class="material-symbols-outlined text-[15px]">receipt_long</span> Caja abierta
               </span>
             </div>
+            <div class="historial-filtros px-4 py-3 flex flex-wrap items-center gap-2 border-b border-slate-100">
+              <label class="text-[12px] font-semibold text-slate-500">Desde
+                <input type="date" id="historial-desde" class="ml-1 rounded-lg border border-slate-200 px-2 py-1 text-[12px]">
+              </label>
+              <label class="text-[12px] font-semibold text-slate-500">Hasta
+                <input type="date" id="historial-hasta" class="ml-1 rounded-lg border border-slate-200 px-2 py-1 text-[12px]">
+              </label>
+              <button id="btn-filtrar-historial" type="button" class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#003366] text-[12px] font-bold text-white">
+                <span class="material-symbols-outlined text-[15px]">filter_alt</span> Filtrar
+              </button>
+              <button id="btn-hoy-historial" type="button" class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#E8F1F1] text-[12px] font-bold text-[#005226]">
+                <span class="material-symbols-outlined text-[15px]">today</span> Hoy
+              </button>
+              <button id="btn-limpiar-historial" type="button" class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-slate-100 text-[12px] font-bold text-slate-600">
+                <span class="material-symbols-outlined text-[15px]">close</span> Limpiar
+              </button>
+              <span id="historial-rango-info" class="text-[12px] text-slate-500 ml-auto"></span>
+            </div>
             <div id="historial-ordenes-list" class="p-1"></div>
+          </div>
+
+          <!-- Historial mensual: cierres, órdenes y gastos -->
+          <div id="historial-mensual" class="table-container overflow-x-auto bg-white rounded-2xl shadow-sm border border-slate-200 w-full min-w-0">
+            <div class="flex items-center justify-between flex-wrap gap-2 px-4 py-3 border-b border-slate-100">
+              <div>
+                <h3 class="font-display text-base font-extrabold text-brand-navy leading-none">Historial Mensual</h3>
+                <p class="text-[12px] text-slate-500 mt-1">Cierres, órdenes y gastos de un mes calendario</p>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <input type="month" id="historial-mensual-periodo" class="rounded-lg border border-slate-200 px-2 py-1.5 text-[12px]">
+                <button id="btn-cargar-historial-mensual" type="button" class="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#003366] text-[12px] font-bold text-white">
+                  <span class="material-symbols-outlined text-[15px]">calendar_month</span> Cargar
+                </button>
+              </div>
+            </div>
+            <div class="px-4 py-3 grid grid-cols-2 md:grid-cols-4 gap-2.5 border-b border-slate-100">
+              <div class="hm-total">
+                <span class="hm-total-label">Ventas del mes</span>
+                <span class="hm-total-value" id="hm-ventas">C$0.00</span>
+              </div>
+              <div class="hm-total">
+                <span class="hm-total-label">Gastos del mes</span>
+                <span class="hm-total-value hm-total-value--rojo" id="hm-gastos">C$0.00</span>
+              </div>
+              <div class="hm-total">
+                <span class="hm-total-label">Balance Neto</span>
+                <span class="hm-total-value" id="hm-balance">C$0.00</span>
+              </div>
+              <div class="hm-total">
+                <span class="hm-total-label">Órdenes / Cierres</span>
+                <span class="hm-total-value" id="hm-conteos">0 / 0</span>
+              </div>
+            </div>
+            <div id="historial-mensual-listas" class="p-3 space-y-2">
+              <p class="text-[13px] text-slate-400 px-1">Elige un mes y presiona Cargar.</p>
+            </div>
           </div>
 
           <!-- Movimientos y cambios del día (auditoría) -->
@@ -3055,10 +3110,61 @@
           <div id="vr-items-list"></div>
           <button type="button" class="btn btn-secondary" id="vr-add-item" style="margin-top:8px;width:100%;">+ Agregar Plato</button>
         </div>
-        <div id="vr-total-preview" style="text-align:right;font-weight:700;font-size:16px;color:var(--azul-marino);margin:12px 0;">Total: C$0.00</div>
+        <div class="form-group">
+          <label class="form-label" for="vr-descuento-tipo">Descuento</label>
+          <select id="vr-descuento-tipo" class="form-input">
+            <option value="ninguno">Sin descuento</option>
+            <option value="porcentaje">Porcentaje (%)</option>
+            <option value="monto">Monto (C$)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="vr-descuento-valor">Valor del descuento</label>
+          <input type="number" id="vr-descuento-valor" class="form-input" min="0" step="0.01" placeholder="0.00" disabled>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="vr-descuento-motivo">Motivo del descuento</label>
+          <input type="text" id="vr-descuento-motivo" class="form-input" maxlength="255" placeholder="Ej: cortesía, cliente frecuente…" disabled>
+        </div>
+        <div id="vr-total-preview" class="vr-totales">
+          <div class="vr-total-row"><span>Subtotal</span><span id="vr-subtotal">C$0.00</span></div>
+          <div class="vr-total-row"><span>Descuento</span><span id="vr-descuento">-C$0.00</span></div>
+          <div class="vr-total-row vr-total-row--final"><span>Total</span><span id="vr-total">C$0.00</span></div>
+        </div>
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" id="cancel-venta-retroactiva" style="flex:1;">Cancelar</button>
           <button type="submit" class="btn btn-primary" id="save-venta-retroactiva" style="flex:1;">Registrar Venta</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Eliminar orden definitivamente -->
+  <div id="modal-eliminar-orden" class="modal-overlay" aria-label="Eliminar orden definitivamente">
+    <div class="modal-sheet" style="max-width:460px;">
+      <div class="modal-header">
+        <h3 class="modal-title">🗑️ Eliminar Orden</h3>
+        <button class="modal-close" id="close-eliminar-orden" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="eliminar-orden-form" novalidate>
+        <div class="form-group">
+          <div class="eliminar-orden-resumen">
+            <div><span class="eliminar-orden-label">Orden</span><span id="eliminar-orden-numero">#0</span></div>
+            <div><span class="eliminar-orden-label">Total</span><span id="eliminar-orden-total">C$0.00</span></div>
+          </div>
+          <p class="eliminar-orden-aviso">
+            Esta acción borra la orden y sus pagos de forma permanente, devuelve el
+            inventario (excepto ventas retroactivas y órdenes canceladas) y recalcula
+            el cierre de caja si corresponde.
+          </p>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="eliminar-orden-motivo">Motivo (obligatorio)</label>
+          <input type="text" id="eliminar-orden-motivo" class="form-input" maxlength="255" placeholder="Ej: comanda duplicada, prueba del sistema…" required>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" id="cancel-eliminar-orden" style="flex:1;">Cancelar</button>
+          <button type="submit" class="btn btn-danger" id="confirm-eliminar-orden" style="flex:1;">Eliminar</button>
         </div>
       </form>
     </div>

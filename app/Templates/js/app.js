@@ -1122,6 +1122,7 @@ function navigateTo(screenId) {
     loadHistorialOrdenesDia(verCierre ? 'gestor' : 'mesero');
     if (verCierre) loadCierreAutomatico();
     if (verReportes) loadCierreReportes('diario');
+    if (verReportes) prepararHistorialMensual();
     if (verAuditoria) { state.auditOffset = 0; loadAuditoria(); }
     if (!verCierre && !verReportes) loadVentasDia();
   }
@@ -2679,8 +2680,7 @@ function openGastosModal() {
   document.getElementById('gasto-form')?.reset();
   const fechaInput = document.getElementById('gasto-fecha');
   if (fechaInput) {
-    const today = new Date();
-    fechaInput.value = today.toISOString().slice(0, 10);
+    fechaInput.value = obtenerAhoraManagua().fecha;
   }
   document.getElementById('modal-registrar-gasto')?.classList.add('show');
 }
@@ -8942,13 +8942,17 @@ const PERIODOS_MAP = {
   mensual: 'Este Mes',
 };
 
-async function loadCierreReportes(periodo) {
+async function loadCierreReportes(periodo, fecha) {
   if (!periodo) periodo = 'diario';
   const grid = document.getElementById('cierre-summary');
+  if (!grid) return;
   grid.style.opacity = '0.5';
 
+  let url = `/reportes/cierre?periodo=${periodo}`;
+  if (fecha) url += `&fecha=${encodeURIComponent(fecha)}`;
+
   try {
-    const data = await api(`/reportes/cierre?periodo=${periodo}`);
+    const data = await api(url);
     state.cierreData = data;
     renderCierreReportes(data);
   } catch {
@@ -9854,16 +9858,82 @@ async function loadVentasDia() {
   }
 }
 
+let historialRango = { inicio: '', fin: '' };
+
+function _queryHistorialRango() {
+  if (historialRango.inicio && historialRango.fin) {
+    return `?fecha_inicio=${encodeURIComponent(historialRango.inicio)}&fecha_fin=${encodeURIComponent(historialRango.fin)}`;
+  }
+  return '';
+}
+
+function formatFechaHoraHistorial(iso) {
+  if (!iso) return { fecha: '—', hora: '', texto: '—' };
+  const [fecha] = String(iso).split('T');
+  const [anio, mes, dia] = (fecha || '').split('-');
+  if (!anio) return { fecha: '—', hora: '', texto: '—' };
+  const hora = formatLocalTime(iso);
+  const fechaTxt = `${dia}/${mes}/${anio}`;
+  return { fecha: fechaTxt, hora, texto: `${fechaTxt} · ${hora}` };
+}
+
+function filtrarHistorialOrdenes() {
+  const desde = document.getElementById('historial-desde')?.value;
+  const hasta = document.getElementById('historial-hasta')?.value;
+  if (!desde || !hasta) {
+    return showToast('Selecciona ambas fechas o usa Hoy / Limpiar', 'warning');
+  }
+  if (desde > hasta) {
+    return showToast('La fecha inicial no puede ser posterior a la final', 'warning');
+  }
+  historialRango = { inicio: desde, fin: hasta };
+  loadHistorialOrdenesDia('gestor');
+}
+
+function limpiarFiltroHistorial() {
+  historialRango = { inicio: '', fin: '' };
+  const desde = document.getElementById('historial-desde');
+  const hasta = document.getElementById('historial-hasta');
+  if (desde) desde.value = '';
+  if (hasta) hasta.value = '';
+  loadHistorialOrdenesDia('gestor');
+}
+
+function irHistorialHoy() {
+  const hoy = obtenerAhoraManagua().fecha;
+  const desde = document.getElementById('historial-desde');
+  const hasta = document.getElementById('historial-hasta');
+  if (desde) desde.value = hoy;
+  if (hasta) hasta.value = hoy;
+  historialRango = { inicio: hoy, fin: hoy };
+  loadHistorialOrdenesDia('gestor');
+}
+
 async function loadHistorialOrdenesDia(target = 'gestor') {
   const container = document.getElementById(target === 'mesero' ? 'historial-ordenes-list-mesero' : 'historial-ordenes-list');
   if (!container) return;
   container.innerHTML = '<p style="text-align:center;color:color-mix(in srgb, #9ca3af var(--mix-ink-pct), var(--mix-ink-base));padding:12px;">Cargando historial…</p>';
 
+  const query = target === 'gestor' ? _queryHistorialRango() : '';
   try {
-    const data = await api('/caja/historial-diario');
+    const data = await api('/caja/historial-diario' + query);
     renderHistorialOrdenesDia(data.ordenes || [], target);
   } catch {
     container.innerHTML = '<p style="text-align:center;color:color-mix(in srgb, #C54320 var(--mix-ink-pct), var(--mix-ink-base));padding:12px;">Error al cargar historial.</p>';
+    return;
+  }
+
+  const rangoInfo = document.getElementById('historial-rango-info');
+  if (rangoInfo) {
+    rangoInfo.textContent = (historialRango.inicio && historialRango.fin)
+      ? `Mostrando ${historialRango.inicio} al ${historialRango.fin}`
+      : '';
+  }
+  const badge = document.getElementById('historial-ordenes-badge');
+  if (badge) {
+    badge.innerHTML = (historialRango.inicio && historialRango.fin)
+      ? '<span class="material-symbols-outlined text-[15px]">date_range</span> Rango de fechas'
+      : '<span class="material-symbols-outlined text-[15px]">receipt_long</span> Caja abierta';
   }
 }
 
@@ -9872,7 +9942,10 @@ function renderHistorialOrdenesDia(ordenes, target = 'gestor') {
   if (!container) return;
 
   if (ordenes.length === 0) {
-    container.innerHTML = '<p class="ch-empty">Sin órdenes pagadas en la caja actual todavía.</p>';
+    const enRango = target === 'gestor' && historialRango.inicio && historialRango.fin;
+    container.innerHTML = enRango
+      ? '<p class="ch-empty">Sin órdenes pagadas en el rango seleccionado.</p>'
+      : '<p class="ch-empty">Sin órdenes pagadas en la caja actual todavía.</p>';
     return;
   }
 
@@ -9895,7 +9968,7 @@ function renderHistorialOrdenesDia(ordenes, target = 'gestor') {
           const mesaLabel = mesa ? textoMesasGrupo(mesa) : (o.nombre_cliente || 'Para Llevar');
           const modalidad = mesa ? 'Salón' : 'Para Llevar';
           const desc = parseFloat(o.descuento_total || 0);
-          const fec = String(o.fecha_creacion || '').replace('T', ' ').slice(0, 16);
+          const fec = formatFechaHoraHistorial(o.fecha_creacion);
           const devueltos = (o.detalles || []).filter(d => (d.cantidad_devuelta || 0) > 0);
           const devueltosTxt = devueltos.length
             ? `<span class="td-sub" style="color:color-mix(in srgb, #F1E246 var(--mix-ink-pct), var(--mix-ink-base));">↩ ${devueltos.reduce((s, d) => s + d.cantidad_devuelta, 0)} devueltos</span>`
@@ -9908,8 +9981,8 @@ function renderHistorialOrdenesDia(ordenes, target = 'gestor') {
                 <span class="td-sub">${modalidad}</span>
               </td>
               <td>
-                <span class="td-main">${fec.slice(11, 16)}</span>
-                <span class="td-sub">${fec.slice(0, 10)}</span>
+                <span class="td-main">${fec.hora || fec.fecha}</span>
+                <span class="td-sub">${fec.fecha}</span>
               </td>
               <td class="right">
                 <span class="td-total">C$${parseFloat(o.total).toFixed(2)}</span>
@@ -9921,7 +9994,8 @@ function renderHistorialOrdenesDia(ordenes, target = 'gestor') {
               </td>
               ${target === 'gestor' ? `<td class="right">
                 <button type="button" class="btn-action admin-only" title="Devolver platillos" onclick="openDevolverItemModal(${o.id})">↩</button>
-                <button type="button" class="btn-action btn-action-danger admin-only" title="Anular pedido completo" onclick="openAnularOrdenModal(${o.id})">🗑️</button>
+                <button type="button" class="btn-action btn-action-anular admin-only" title="Anular pedido (se conserva en auditoría)" onclick="openAnularOrdenModal(${o.id})">🚫</button>
+                <button type="button" class="btn-action btn-action-danger admin-only" title="Eliminar definitivamente" onclick="openEliminarOrdenModal(${o.id})">🗑️</button>
               </td>` : ''}
             </tr>`;
         }).join('')}
@@ -9932,6 +10006,151 @@ function renderHistorialOrdenesDia(ordenes, target = 'gestor') {
 function clearHistorialOrdenesDia() {
   const container = document.getElementById('historial-ordenes-list');
   if (container) container.innerHTML = '<p class="ch-empty">Historial limpiado tras el cierre de caja.</p>';
+}
+
+/* =========================================================================
+   Historial mensual — cierres, órdenes y gastos
+   ========================================================================= */
+const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+function _periodoMensualActual() {
+  return obtenerAhoraManagua().fecha.slice(0, 7);
+}
+
+function _fechaReferenciaPeriodo(periodo) {
+  if (periodo !== 'mensual') return null;
+  const input = document.getElementById('historial-mensual-periodo');
+  if (!input || !input.value) return null;
+  const [anio, mes] = input.value.split('-').map(Number);
+  const hoy = obtenerAhoraManagua().fecha;
+  const [hoyAnio, hoyMes] = hoy.split('-').map(Number);
+  if (anio === hoyAnio && mes === hoyMes) {
+    return hoy;
+  }
+  const ultimoDia = new Date(anio, mes, 0).getDate();
+  return `${anio}-${String(mes).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`;
+}
+
+function prepararHistorialMensual() {
+  const input = document.getElementById('historial-mensual-periodo');
+  if (input && !input.value) input.value = _periodoMensualActual();
+  loadHistorialMensual(false);
+}
+
+async function loadHistorialMensual(sincronizarReporte = true) {
+  const input = document.getElementById('historial-mensual-periodo');
+  const cont = document.getElementById('historial-mensual-listas');
+  if (!input || !cont) return;
+  if (!input.value) return showToast('Selecciona un mes', 'warning');
+
+  const [anio, mes] = input.value.split('-').map(Number);
+  cont.innerHTML = '<p style="text-align:center;color:color-mix(in srgb, #9ca3af var(--mix-ink-pct), var(--mix-ink-base));padding:12px;">Cargando historial mensual…</p>';
+
+  try {
+    const data = await api(`/caja/cierres-mensual?mes=${mes}&anio=${anio}`);
+    renderHistorialMensual(data);
+  } catch {
+    cont.innerHTML = '<p style="text-align:center;color:color-mix(in srgb, #C54320 var(--mix-ink-pct), var(--mix-ink-base));padding:12px;">Error al cargar historial mensual.</p>';
+    return;
+  }
+
+  if (!sincronizarReporte) return;
+  document.querySelectorAll('#screen-cuenta .period-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.periodo === 'mensual');
+  });
+  loadCierreReportes('mensual', _fechaReferenciaPeriodo('mensual'));
+}
+
+function renderHistorialMensual(data) {
+  const fmt = v => 'C$' + parseFloat(v || 0).toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const t = data.totales || {};
+
+  const ventasEl = document.getElementById('hm-ventas');
+  const gastosEl = document.getElementById('hm-gastos');
+  const balanceEl = document.getElementById('hm-balance');
+  const conteosEl = document.getElementById('hm-conteos');
+  if (ventasEl) ventasEl.textContent = fmt(t.total_ventas);
+  if (gastosEl) gastosEl.textContent = fmt(t.total_gastos);
+  if (balanceEl) {
+    balanceEl.textContent = fmt(t.balance_neto);
+    balanceEl.classList.toggle('hm-total-value--rojo', (t.balance_neto || 0) < 0);
+  }
+  if (conteosEl) conteosEl.textContent = `${t.total_ordenes || 0} / ${t.total_cierres || 0}`;
+
+  const ordenes = data.ordenes || [];
+  const gastos = data.gastos || [];
+  const cierres = data.cierres || [];
+  const cont = document.getElementById('historial-mensual-listas');
+  if (!cont) return;
+
+  const ordenesHtml = ordenes.length ? `
+    <table class="hm-tabla">
+      <thead><tr><th>N° Orden</th><th>Fecha</th><th>Mesa / Modalidad</th><th class="right">Total</th><th class="right">Descuento</th></tr></thead>
+      <tbody>
+        ${ordenes.map(o => {
+          const fec = formatFechaHoraHistorial(o.fecha_creacion);
+          const mesa = o.mesa_id ? state.tables.find(x => x.id === o.mesa_id) : null;
+          const mesaLabel = mesa ? textoMesasGrupo(mesa) : (o.nombre_cliente || 'Para Llevar');
+          const desc = parseFloat(o.descuento_total || 0);
+          return `<tr>
+            <td class="order-id">#${o.id}</td>
+            <td>${fec.texto}</td>
+            <td>${escHtml(mesaLabel)}</td>
+            <td class="right">C$${parseFloat(o.total || 0).toFixed(2)}</td>
+            <td class="right">${desc > 0 ? `−C$${desc.toFixed(2)}` : '—'}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>` : '<p class="ch-empty">Sin órdenes en este mes.</p>';
+
+  const gastosHtml = gastos.length ? `
+    <table class="hm-tabla">
+      <thead><tr><th>Fecha</th><th>Categoría</th><th>Concepto</th><th class="right">Monto</th><th>Cierre</th></tr></thead>
+      <tbody>
+        ${gastos.map(g => {
+          const fec = formatFechaHoraHistorial(g.fecha);
+          return `<tr>
+            <td>${fec.texto}</td>
+            <td>${escHtml(g.categoria || '')}</td>
+            <td>${escHtml(g.concepto || '')}</td>
+            <td class="right">C$${parseFloat(g.monto || 0).toFixed(2)}</td>
+            <td>${g.cierre_caja_id ? `#${g.cierre_caja_id}` : 'Abierto'}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>` : '<p class="ch-empty">Sin gastos en este mes.</p>';
+
+  const cierresHtml = cierres.length ? `
+    <table class="hm-tabla">
+      <thead><tr><th>Cierre</th><th>Fecha</th><th class="right">Órdenes</th><th class="right">Total ventas</th></tr></thead>
+      <tbody>
+        ${cierres.map(c => {
+          const fec = formatFechaHoraHistorial(c.fecha_cierre);
+          return `<tr>
+            <td class="order-id">#${c.id}</td>
+            <td>${fec.texto}</td>
+            <td class="right">${c.total_ordenes}</td>
+            <td class="right">C$${parseFloat(c.total_ventas || 0).toFixed(2)}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>` : '<p class="ch-empty">Sin cierres en este mes.</p>';
+
+  const mesNombre = MESES_LARGOS[(data.mes || 1) - 1] || '';
+  cont.innerHTML = `
+    <p class="hm-periodo">${mesNombre} ${data.anio} · ${data.desde} al ${data.hasta}</p>
+    <details class="hm-grupo" ${ordenes.length ? 'open' : ''}>
+      <summary>Órdenes del mes (${ordenes.length})</summary>
+      <div class="hm-tabla-wrap">${ordenesHtml}</div>
+    </details>
+    <details class="hm-grupo" ${gastos.length ? 'open' : ''}>
+      <summary>Gastos del mes (${gastos.length})</summary>
+      <div class="hm-tabla-wrap">${gastosHtml}</div>
+    </details>
+    <details class="hm-grupo">
+      <summary>Cierres del mes (${cierres.length})</summary>
+      <div class="hm-tabla-wrap">${cierresHtml}</div>
+    </details>`;
 }
 
 /* =========================================================================
@@ -9975,6 +10194,49 @@ async function confirmarAnularOrden() {
   finally {
     btn.disabled = false;
     btn.textContent = 'Anular Pedido';
+  }
+}
+
+async function openEliminarOrdenModal(ordenId) {
+  try {
+    const orden = await api(`/ordenes/${ordenId}`);
+    document.getElementById('eliminar-orden-numero').textContent = `#${orden.id}`;
+    document.getElementById('eliminar-orden-total').textContent =
+      `C$${parseFloat(orden.total || 0).toFixed(2)}`;
+    document.getElementById('eliminar-orden-motivo').value = '';
+    document.getElementById('modal-eliminar-orden')?.classList.add('show');
+  } catch { /* handled by api() */ }
+}
+
+function closeEliminarOrdenModal() {
+  document.getElementById('modal-eliminar-orden')?.classList.remove('show');
+}
+
+async function confirmarEliminarOrden() {
+  const numero = document.getElementById('eliminar-orden-numero').textContent.replace('#', '').trim();
+  const motivo = document.getElementById('eliminar-orden-motivo').value.trim();
+  if (!motivo) return showToast('El motivo de la eliminación es obligatorio', 'warning');
+  if (!numero) return showToast('No se pudo identificar la orden', 'error');
+
+  if (!confirm(`¿Eliminar definitivamente la orden #${numero}? Esta acción no se puede deshacer.`)) return;
+
+  const btn = document.getElementById('confirm-eliminar-orden');
+  btn.disabled = true;
+  btn.textContent = 'Eliminando…';
+  try {
+    await api(`/ordenes/${numero}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ motivo }),
+    });
+    closeEliminarOrdenModal();
+    showToast('Orden eliminada definitivamente', 'success');
+    if (state.currentScreen === 'cuenta') { loadVentasDia(); loadHistorialOrdenesDia('gestor'); }
+    if (state.currentScreen === 'comandero') loadCocinaOrdenes();
+    loadTables();
+  } catch { /* handled by api() */ }
+  finally {
+    btn.disabled = false;
+    btn.textContent = 'Eliminar';
   }
 }
 
@@ -10042,11 +10304,13 @@ let vrItems = [];
 function openVentaRetroactivaModal() {
   const fechaInput = document.getElementById('vr-fecha');
   if (fechaInput) {
-    const today = new Date();
-    fechaInput.value = today.toISOString().slice(0, 10);
+    fechaInput.value = obtenerAhoraManagua().fecha;
   }
   vrItems = [{ producto_id: '', cantidad: 1 }];
   renderVRItems();
+  const tipoDesc = document.getElementById('vr-descuento-tipo');
+  if (tipoDesc) tipoDesc.value = 'ninguno';
+  sincronizarDescuentoVR();
   loadVRMesaSelect();
   document.getElementById('modal-venta-retroactiva')?.classList.add('show');
 }
@@ -10130,14 +10394,44 @@ function removeVRItem(idx) {
 }
 
 function updateVRTotal() {
-  let total = 0;
+  let subtotal = 0;
   const items = state.menuItems || [];
   for (const item of vrItems) {
     const prod = items.find(p => String(p.id) === String(item.producto_id));
-    if (prod) total += parseFloat(prod.precio) * item.cantidad;
+    if (prod) subtotal += parseFloat(prod.precio) * item.cantidad;
   }
-  const el = document.getElementById('vr-total-preview');
-  if (el) el.textContent = `Total: C$${total.toFixed(2)}`;
+
+  const tipo = document.getElementById('vr-descuento-tipo')?.value || 'ninguno';
+  const valorIngresado = parseFloat(document.getElementById('vr-descuento-valor')?.value || '0') || 0;
+  let descuento = 0;
+  if (tipo === 'porcentaje') {
+    descuento = subtotal * Math.min(Math.max(valorIngresado, 0), 100) / 100;
+  } else if (tipo === 'monto') {
+    descuento = Math.min(Math.max(valorIngresado, 0), subtotal);
+  }
+  const total = Math.max(subtotal - descuento, 0);
+
+  const fmt = v => 'C$' + v.toLocaleString('es-NI', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const subEl = document.getElementById('vr-subtotal');
+  const descEl = document.getElementById('vr-descuento');
+  const totalEl = document.getElementById('vr-total');
+  if (subEl) subEl.textContent = fmt(subtotal);
+  if (descEl) descEl.textContent = `-${fmt(descuento)}`;
+  if (totalEl) totalEl.textContent = fmt(total);
+}
+
+function sincronizarDescuentoVR() {
+  const tipo = document.getElementById('vr-descuento-tipo')?.value || 'ninguno';
+  const valor = document.getElementById('vr-descuento-valor');
+  const motivo = document.getElementById('vr-descuento-motivo');
+  const activo = tipo === 'porcentaje' || tipo === 'monto';
+  if (valor) valor.disabled = !activo;
+  if (motivo) motivo.disabled = !activo;
+  if (!activo) {
+    if (valor) valor.value = '';
+    if (motivo) motivo.value = '';
+  }
+  updateVRTotal();
 }
 
 async function guardarVentaRetroactiva() {
@@ -10155,8 +10449,20 @@ async function guardarVentaRetroactiva() {
 
   if (!detalles.length) return showToast('Agrega al menos un plato', 'warning');
 
+  const tipoDesc = document.getElementById('vr-descuento-tipo')?.value || 'ninguno';
+  const valorDesc = parseFloat(document.getElementById('vr-descuento-valor')?.value || '0') || 0;
+  const motivoDesc = document.getElementById('vr-descuento-motivo')?.value.trim() || '';
+
   const body = { fecha, detalles };
   if (mesaId) body.mesa_id = parseInt(mesaId);
+  if (tipoDesc === 'porcentaje' || tipoDesc === 'monto') {
+    if (!(valorDesc > 0)) {
+      return showToast('Ingresa un valor de descuento mayor a 0', 'warning');
+    }
+    body.descuento_tipo = tipoDesc;
+    body.descuento_valor = valorDesc;
+    if (motivoDesc) body.descuento_motivo = motivoDesc;
+  }
 
   const btn = document.getElementById('save-venta-retroactiva');
   btn.disabled = true;
@@ -11160,10 +11466,20 @@ document.addEventListener('DOMContentLoaded', () => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('#screen-cuenta .period-tab').forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
-      loadCierreReportes(tab.dataset.periodo);
+      loadCierreReportes(tab.dataset.periodo, _fechaReferenciaPeriodo(tab.dataset.periodo));
       loadHistorialOrdenesDia();
     });
   });
+
+  // Cierre de Caja — Filtros de historial
+  document.getElementById('btn-filtrar-historial')?.addEventListener('click', filtrarHistorialOrdenes);
+  document.getElementById('btn-hoy-historial')?.addEventListener('click', irHistorialHoy);
+  document.getElementById('btn-limpiar-historial')?.addEventListener('click', limpiarFiltroHistorial);
+  document.getElementById('historial-desde')?.addEventListener('change', filtrarHistorialOrdenes);
+  document.getElementById('historial-hasta')?.addEventListener('change', filtrarHistorialOrdenes);
+
+  // Cierre de Caja — Historial mensual
+  document.getElementById('btn-cargar-historial-mensual')?.addEventListener('click', () => loadHistorialMensual());
 
   // Cierre de Caja — Botón cerrar
   document.getElementById('btn-cerrar-caja')?.addEventListener('click', ejecutarCierreCaja);
@@ -11174,6 +11490,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('close-venta-retroactiva')?.addEventListener('click', closeVentaRetroactivaModal);
   document.getElementById('cancel-venta-retroactiva')?.addEventListener('click', closeVentaRetroactivaModal);
   document.getElementById('vr-add-item')?.addEventListener('click', addVRItem);
+  document.getElementById('vr-descuento-tipo')?.addEventListener('change', sincronizarDescuentoVR);
+  document.getElementById('vr-descuento-valor')?.addEventListener('input', updateVRTotal);
   document.getElementById('venta-retroactiva-form')?.addEventListener('submit', (e) => { e.preventDefault(); guardarVentaRetroactiva(); });
 
   // Menu Management
@@ -11535,6 +11853,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('close-devolver-item')?.addEventListener('click', closeDevolverItemModal);
   document.getElementById('cancel-devolver-item')?.addEventListener('click', closeDevolverItemModal);
   document.getElementById('confirm-devolver-item-btn')?.addEventListener('click', confirmarDevolverItem);
+  document.getElementById('close-eliminar-orden')?.addEventListener('click', closeEliminarOrdenModal);
+  document.getElementById('cancel-eliminar-orden')?.addEventListener('click', closeEliminarOrdenModal);
+  document.getElementById('confirm-eliminar-orden')?.addEventListener('click', confirmarEliminarOrden);
 
   // FAB Nueva comanda rápida (Salón)
   document.getElementById('btn-nueva-comanda')?.addEventListener('click', openParaLlevarModal);

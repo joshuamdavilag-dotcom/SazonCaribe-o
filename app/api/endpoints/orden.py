@@ -27,6 +27,7 @@ from app.schemas.orden import (
     AplicarDescuentoGlobalRequest,
     AnularOrdenRequest,
     DevolverItemRequest,
+    EliminarOrdenRequest,
     PagarOrdenRequest,
 )
 from app.schemas.pago import (
@@ -370,6 +371,27 @@ def anular_orden(
 ) -> OrdenResponse:
     """Anula una orden pagada dejando el motivo en auditoría."""
     return service.anular_orden(orden_id, body.motivo, current_user)
+
+
+@router.delete(
+    "/{orden_id}",
+    summary="Eliminar definitivamente una orden",
+    description=(
+        "Borra una orden (abierta, pagada o cancelada, archivada o no) y sus "
+        "registros de pago. Devuelve el inventario salvo en ventas retroactivas "
+        "y órdenes canceladas. Si pertenecía a un cierre, recalcula el cierre. "
+        "Requiere `motivo` obligatorio; queda en auditoría."
+    ),
+    dependencies=[Depends(requerir_permiso("ordenes_anular"))],
+)
+def eliminar_orden(
+    orden_id: int = Path(..., gt=0),
+    body: EliminarOrdenRequest = ...,
+    current_user: Usuario = Depends(get_current_user),
+    service: OrdenService = Depends(get_orden_service),
+) -> dict:
+    """Elimina definitivamente una orden y sus registros dependientes."""
+    return service.eliminar_orden(orden_id, body.motivo, current_user)
 
 
 @router.post(

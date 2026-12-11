@@ -125,6 +125,13 @@ class Orden(Base):
         DateTime,
         nullable=True,
     )
+    es_retroactiva: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="0",
+        comment="Venta registrada retroactivamente (no descuenta inventario al borrarse)",
+    )
 
     # Relación muchos-a-uno con Mesa
     mesa: Mapped["Mesa"] = relationship(

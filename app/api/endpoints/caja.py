@@ -4,7 +4,10 @@ Router de caja: historial del día, resumen acotado para meseros, cierre manual
 y control del cierre automático de medianoche.
 """
 
-from fastapi import APIRouter, Depends
+from datetime import date
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -15,6 +18,7 @@ from app.schemas.caja import (
     CierreAutomaticoResponse,
     CierreAutomaticoUpdate,
     CierreCajaResponse,
+    CierresMensualResponse,
     HistorialDiarioResponse,
     VentasDiaResponse,
 )
@@ -31,18 +35,53 @@ def get_caja_service(db: Session = Depends(get_db)) -> CajaService:
 @router.get(
     "/historial-diario",
     response_model=HistorialDiarioResponse,
-    summary="Historial de la caja actual",
+    summary="Historial de la caja actual o de un rango de fechas",
     description=(
-        "Devuelve las órdenes con estado PAGADA que aún no han sido "
-        "archivadas en un cierre de caja (caja abierta)."
+        "Sin fechas devuelve las órdenes PAGADA de la caja abierta actual. "
+        "Con `fecha_inicio` y `fecha_fin` devuelve las órdenes del rango, "
+        "incluidas las ya archivadas en cierres anteriores."
     ),
     dependencies=[Depends(get_current_user)],
 )
 def historial_diario(
+    fecha_inicio: Optional[date] = Query(
+        default=None,
+        description="Fecha inicial del rango (YYYY-MM-DD). Requiere fecha_fin.",
+    ),
+    fecha_fin: Optional[date] = Query(
+        default=None,
+        description="Fecha final del rango (YYYY-MM-DD, inclusiva). Requiere fecha_inicio.",
+    ),
     service: CajaService = Depends(get_caja_service),
 ) -> HistorialDiarioResponse:
-    """Devuelve las órdenes pagadas de la caja abierta actual."""
-    return service.historial_diario()
+    """Devuelve las órdenes pagadas de la caja abierta o de un rango de fechas."""
+    return service.historial_diario(fecha_inicio, fecha_fin)
+
+
+@router.get(
+    "/cierres-mensual",
+    response_model=CierresMensualResponse,
+    summary="Historial mensual de cierres, órdenes y gastos",
+    description=(
+        "Devuelve los cierres de caja, las órdenes PAGADA y los gastos de un "
+        "mes calendario, con los totales y el balance neto (ventas - gastos). "
+        "Solo Administrador/Gerente o quien tenga el permiso de reportes."
+    ),
+    dependencies=[Depends(requerir_permiso("reportes_ver"))],
+)
+def cierres_mensual(
+    mes: int = Query(..., ge=1, le=12, description="Mes calendario (1-12)"),
+    anio: int = Query(..., ge=2000, description="Año (YYYY)"),
+    limite: int = Query(
+        default=500,
+        ge=1,
+        le=2000,
+        description="Máximo de filas por lista (los totales usan el mes completo)",
+    ),
+    service: CajaService = Depends(get_caja_service),
+) -> CierresMensualResponse:
+    """Devuelve el historial mensual de cierres, órdenes y gastos."""
+    return service.cierres_mensual(mes, anio, limite)
 
 
 @router.get(

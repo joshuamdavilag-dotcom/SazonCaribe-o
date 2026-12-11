@@ -6,7 +6,9 @@ no haya órdenes pagadas. Si la instancia estuvo dormida, se recupera al
 arrancar: la medianoche no siempre coincide con un proceso despierto.
 """
 
+from calendar import monthrange
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -17,9 +19,13 @@ from app.repositories.orden_repository import OrdenRepository
 from app.schemas.caja import (
     CierreAutomaticoResponse,
     CierreCajaResponse,
+    CierreMensualItem,
+    CierresMensualResponse,
     HistorialDiarioResponse,
+    TotalesMesResponse,
     VentasDiaResponse,
 )
+from app.schemas.gasto import GastoResponse
 from app.schemas.orden import OrdenResponse
 from app.services.auditoria_service import AuditoriaService
 from app.services.configuracion_service import ConfiguracionService
@@ -38,18 +44,110 @@ class CajaService:
         self.orden_repo = OrdenRepository(db)
         self.config = ConfiguracionService(db)
 
-    def historial_diario(self) -> HistorialDiarioResponse:
-        """Devuelve las órdenes pagadas de la caja abierta actual con sus totales."""
-        ordenes = self.caja_repo.obtener_ordenes_pagadas_sin_archivar()
+    def historial_diario(
+        self,
+        fecha_inicio: date | None = None,
+        fecha_fin: date | None = None,
+    ) -> HistorialDiarioResponse:
+        """Devuelve las órdenes pagadas de la caja abierta o de un rango de fechas.
+
+        Sin fechas se comporta como la caja abierta actual (órdenes sin archivar).
+        Con ``fecha_inicio`` y ``fecha_fin`` devuelve las órdenes PAGADA del rango,
+        incluidas las ya archivadas en cierres anteriores.
+
+        Raises:
+            HTTPException 400: si solo se envía una de las dos fechas o el rango
+                está invertido.
+        """
+        if (fecha_inicio is None) != (fecha_fin is None):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Debes enviar fecha_inicio y fecha_fin juntas.",
+            )
+
+        if fecha_inicio is not None and fecha_fin is not None:
+            if fecha_inicio > fecha_fin:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="La fecha inicial no puede ser posterior a la final.",
+                )
+            ordenes = self.caja_repo.obtener_ordenes_pagadas_por_rango(
+                fecha_inicio, fecha_fin
+            )
+            etiqueta = f"{fecha_inicio.isoformat()} a {fecha_fin.isoformat()}"
+        else:
+            ordenes = self.caja_repo.obtener_ordenes_pagadas_sin_archivar()
+            etiqueta = hoy_local().isoformat()
+
         totales = self.caja_repo.calcular_totales(ordenes)
 
         return HistorialDiarioResponse(
-            fecha=date.today().isoformat(),
+            fecha=etiqueta,
             total_ventas=totales["total_ventas"],
             total_ordenes=totales["total_ordenes"],
             ordenes=[
                 OrdenResponse.model_validate(o) for o in ordenes
             ],
+        )
+
+    def cierres_mensual(
+        self,
+        mes: int,
+        anio: int,
+        limite: int = 500,
+    ) -> CierresMensualResponse:
+        """Historial mensual de cierres, órdenes y gastos (solo administración).
+
+        Los totales se calculan sobre el mes completo; las listas se recortan a
+        ``limite`` filas para no inflar la respuesta.
+
+        Raises:
+            HTTPException 400: si el mes o el año están fuera de rango.
+        """
+        if not 1 <= mes <= 12:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El mes debe estar entre 1 y 12.",
+            )
+        if anio < 2000:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El año debe ser mayor o igual a 2000.",
+            )
+
+        desde = date(anio, mes, 1)
+        hasta = date(anio, mes, monthrange(anio, mes)[1])
+
+        cierres = self.caja_repo.listar_cierres_por_rango(desde, hasta)
+        ordenes = self.caja_repo.obtener_ordenes_pagadas_por_rango(desde, hasta)
+        gastos = self.caja_repo.obtener_gastos_por_rango(desde, hasta)
+
+        total_ventas = sum(Decimal(str(o.total)) for o in ordenes)
+        total_gastos = sum(Decimal(str(g.monto)) for g in gastos)
+
+        totales = TotalesMesResponse(
+            total_ventas=float(total_ventas),
+            total_ordenes=len(ordenes),
+            total_gastos=float(total_gastos),
+            balance_neto=float(total_ventas - total_gastos),
+            total_cierres=len(cierres),
+        )
+
+        return CierresMensualResponse(
+            mes=mes,
+            anio=anio,
+            desde=desde.isoformat(),
+            hasta=hasta.isoformat(),
+            cierres=[
+                CierreMensualItem.model_validate(c) for c in cierres[:limite]
+            ],
+            ordenes=[
+                OrdenResponse.model_validate(o) for o in ordenes[:limite]
+            ],
+            gastos=[
+                GastoResponse.model_validate(g) for g in gastos[:limite]
+            ],
+            totales=totales,
         )
 
     def ventas_dia(self, es_gestor: bool) -> VentasDiaResponse:

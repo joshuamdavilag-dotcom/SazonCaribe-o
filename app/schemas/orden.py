@@ -231,6 +231,10 @@ class OrdenResponse(BaseModel):
         default=MetodoPago.EFECTIVO,
         description="Forma en que el cliente pagó la orden"
     )
+    es_retroactiva: bool = Field(
+        default=False,
+        description="Venta registrada retroactivamente (no descuenta inventario al borrarse)"
+    )
 
 
 class PagarOrdenRequest(BaseModel):
@@ -270,6 +274,17 @@ class DevolverItemRequest(BaseModel):
         max_length=255,
         description="Motivo obligatorio de la devolución (queda en auditoría)",
         examples=["Plato salió frío"],
+    )
+
+
+class EliminarOrdenRequest(BaseModel):
+    """Esquema para borrar definitivamente una orden con motivo obligatorio."""
+    motivo: str = Field(
+        ...,
+        min_length=3,
+        max_length=255,
+        description="Motivo obligatorio de la eliminación (queda en auditoría)",
+        examples=["Registro duplicado por error"],
     )
 
 
@@ -369,6 +384,41 @@ class VentaRetroactivaCreate(BaseModel):
         min_length=1,
         description="Lista de ítems vendidos (al menos uno)",
     )
+    descuento_tipo: Optional[str] = Field(
+        default=None,
+        description="Tipo de descuento global opcional: 'porcentaje' o 'monto'",
+        examples=["porcentaje"],
+    )
+    descuento_valor: Optional[float] = Field(
+        default=None,
+        gt=0,
+        description="Valor del descuento global (ej: 10 para 10% o 50.00 para C$50)",
+    )
+    descuento_motivo: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Motivo del descuento global",
+    )
+
+    @field_validator("descuento_tipo")
+    @classmethod
+    def _normalizar_descuento_tipo(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        valor = str(v).strip().lower()
+        if not valor or valor in {"ninguno", "ninguna", "sin_descuento", "none"}:
+            return None
+        return valor
+
+    @model_validator(mode="after")
+    def _validar_descuento(self) -> "VentaRetroactivaCreate":
+        if self.descuento_tipo is None:
+            return self
+        if self.descuento_tipo not in {"porcentaje", "monto"}:
+            raise ValueError("El tipo de descuento debe ser 'porcentaje' o 'monto'")
+        if self.descuento_valor is None or self.descuento_valor <= 0:
+            raise ValueError("El valor del descuento debe ser mayor que cero")
+        return self
 
 
 class AplicarDescuentoItemRequest(BaseModel):
